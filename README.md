@@ -13,23 +13,28 @@ https://github.com/YunusKnt/KameraTV/releases/latest/download/KameraTV.apk
 1. TV'de Play Store'dan **Downloader** uygulamasını kur.
 2. Ayarlar → Cihaz tercihleri → Güvenlik → **Bilinmeyen kaynaklar**: Downloader'a izin ver.
 3. Downloader'ı aç, yukarıdaki adresi yaz, indir ve **Yükle**'ye bas.
-4. Güncelleme için aynı adımları tekrarla; kayıtlı kameralar silinmez.
+4. Güncelleme için aynı adımları tekrarla; ayarlar ve şifreler silinmez.
+
+## İlk kurulum
+
+Uygulama ilk açılışta **kurulum ekranını** gösterir:
+
+- **DVR (kayıt cihazı):** IP adresi, kullanıcı adı, şifre ve kanal sayısı. 4 kanal için 4 kamera kendiliğinden eklenir.
+- **Okam Wi-Fi kamera:** IP adresi, kullanıcı adı (genelde `admin`) ve şifre. Kameranın hangi RTSP adresiyle çalıştığını uygulama sırayla deneyip kendisi bulur ve hatırlar.
+- **Ağda kamera ara:** Aynı ağdaki kamera ve DVR'ları tarar; listeden "DVR bu" / "Okam bu" ile seçilir.
+
+Şifreler yalnızca TV'de saklanır, koda ya da bu depoya yazılmaz. Ayarlara sonradan ızgaranın son kutusundaki **Ayarlar / Şifreler** düğmesinden girilir.
+
+DVR'ın IP adresi değişirse (modem yeniden başladığında DHCP yüzünden) uygulama ağı tarayıp DVR'ı yeni adresinde kendisi bulur.
 
 ## Kumanda
 
 | Tuş | Izgarada | Tam ekranda |
 |---|---|---|
-| OK | Kamerayı tam ekran aç | – |
-| OK'yi ~1 sn basılı tut / MENU | Kamerayı düzenle | Kamerayı düzenle |
+| OK | Kamerayı tam ekran aç | Otomatik geçişi aç/kapat (10 sn'de bir sonraki kamera) |
+| OK'yi ~1 sn basılı tut / MENU | Kamerayı yeniden adlandır | Kamerayı yeniden adlandır |
 | ◀ ▶ ▲ ▼ / Kanal +/- | Kameralar arasında gez | Önceki / sonraki kamera |
-| Geri | – | Izgaraya dön |
-
-## Kamera adresleri
-
-İlk açılışta örnek bir liste gelir. `DVR_IP`, `SIFRE` ve `XX` yazan yerleri uygulamanın içinden düzenle. **Gerçek şifreleri koda yazma**, depo herkese açık.
-
-- DVR: `rtsp://IP:554/user=admin&password=SIFRE&channel=1&stream=0.sdp?real_stream` (stream=0 ana, 1 alt akış)
-- Okam: `rtsp://admin:SIFRE@IP:PORT/tcp/av0_0` (av0_0 ana, av0_1 alt akış)
+| Geri | – | Tüm kameralara dön |
 
 ## Derleme
 
