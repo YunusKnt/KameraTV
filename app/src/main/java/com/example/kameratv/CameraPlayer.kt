@@ -25,20 +25,45 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
+/** Oynatıcının o anki durumu; ekranda yazı göstermek için */
+private class PlayState {
+    var current: String = ""
+    var worked: String = ""
+}
+
+/**
+ * Verilen adresleri sırayla dener. Kapalı portları hiç denemeden atlar.
+ * Çalışan adresi [onWorking] ile bildirir; koparsa aynı adrese yeniden bağlanır.
+ */
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-fun CameraPlayer(url: String, modifier: Modifier = Modifier, fill: Boolean = false) {
+fun CameraPlayer(
+    urls: List<String>,
+    preferred: Int,
+    onWorking: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
     val ctx = LocalContext.current
-    var error by remember(url) { mutableStateOf(false) }
-    var loading by remember(url) { mutableStateOf(true) }
-    var attempt by remember(url) { mutableIntStateOf(0) }
+    val key = urls.joinToString("|")
+    val onWorkingNow by rememberUpdatedState(onWorking)
+    var status by remember(key) { mutableStateOf<String?>("Bağlanıyor…") }
 
-    val player = remember(url) {
-        // Canlı yayın için küçük tampon: gecikme düşük kalır
+    // Önce daha önce çalışan adres, sonra diğerleri
+    val order = remember(key, preferred) {
+        val p = preferred.coerceIn(0, (urls.size - 1).coerceAtLeast(0))
+        if (urls.isEmpty()) emptyList() else listOf(p) + urls.indices.filter { it != p }
+    }
+
+    val state = remember(key) { PlayState() }
+    val failures = remember(key) { Channel<Unit>(Channel.CONFLATED) }
+
+    val player = remember(key) {
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(1000, 3000, 500, 500)
+            .setBufferDurationsMs(1000, 3000, 500, 500) // canlı yayın: düşük gecikme
             .build()
         ExoPlayer.Builder(ctx).setLoadControl(loadControl).build().apply {
             volume = 0f
@@ -46,41 +71,71 @@ fun CameraPlayer(url: String, modifier: Modifier = Modifier, fill: Boolean = fal
             trackSelectionParameters = trackSelectionParameters.buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
                 .build()
-            setMediaSource(
+            addListener(object : Player.Listener {
+                override fun onPlayerError(e: PlaybackException) { failures.trySend(Unit) }
+                override fun onPlaybackStateChanged(s: Int) {
+                    if (s == Player.STATE_READY) {
+                        status = null
+                        state.worked = state.current
+                        val i = urls.indexOf(state.current)
+                        if (i >= 0) onWorkingNow(i)
+                    }
+                    if (s == Player.STATE_ENDED) failures.trySend(Unit)
+                }
+            })
+        }
+    }
+
+    LaunchedEffect(player) {
+        if (order.isEmpty()) { status = "Adres yok"; return@LaunchedEffect }
+        val portCache = mutableMapOf<String, Boolean>()
+        var i = 0
+        while (isActive) {
+            if (i >= order.size) {
+                status = "Bağlanamadı, tekrar deneniyor…"
+                delay(5000)
+                i = 0
+                portCache.clear()
+            }
+            val url = urls[order[i]]
+            val hp = Streams.hostPort(url)
+            val open = hp == null || portCache.getOrPut("${hp.first}:${hp.second}") { Net.portOpen(hp.first, hp.second) }
+            if (!open) { i++; continue }
+
+            if (state.worked.isEmpty()) {
+                status = if (order.size > 1) "Bağlanıyor… (${i + 1}/${order.size})" else "Bağlanıyor…"
+            }
+            while (failures.tryReceive().isSuccess) { /* eski hataları at */ }
+            state.current = url
+            player.setMediaSource(
                 RtspMediaSource.Factory()
                     .setForceUseRtpTcp(true) // TCP: kayıp/bozuk görüntüyü azaltır
                     .setTimeoutMs(8000)
                     .createMediaSource(MediaItem.fromUri(url))
             )
-            addListener(object : Player.Listener {
-                override fun onPlayerError(e: PlaybackException) { error = true; loading = false; attempt++ }
-                override fun onPlaybackStateChanged(state: Int) {
-                    if (state == Player.STATE_READY) { error = false; loading = false }
-                    // Yayın kendiliğinden biterse (kamera koptu) yeniden bağlan
-                    if (state == Player.STATE_ENDED) { error = true; attempt++ }
-                }
-            })
-            prepare()
-            playWhenReady = true
-        }
-    }
-
-    // Bağlanamazsa 5 sn sonra tekrar dene
-    LaunchedEffect(attempt) {
-        if (attempt > 0) {
-            delay(5000)
-            player.stop() // IDLE'a al ki prepare() yeniden bağlansın
             player.prepare()
             player.playWhenReady = true
+
+            failures.receive() // hata ya da kopma olana kadar bekle
+
+            if (state.worked == url) {
+                // Daha önce çalıştı, sadece koptu: aynı adrese tekrar bağlan
+                status = "Bağlantı koptu, yeniden bağlanıyor…"
+                delay(3000)
+            } else {
+                i++
+            }
         }
     }
 
-    // Uygulama arka plana gidince yayını durdur, dönünce devam et
+    // Uygulama arka plana gidince yayını durdur (TV kapanınca kutu yorulmasın), dönünce devam et
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner, player) {
         val obs = LifecycleEventObserver { _, ev ->
-            if (ev == Lifecycle.Event.ON_STOP) player.pause()
-            if (ev == Lifecycle.Event.ON_START) { player.prepare(); player.play() }
+            if (ev == Lifecycle.Event.ON_STOP) player.stop()
+            if (ev == Lifecycle.Event.ON_START && player.playbackState == Player.STATE_IDLE && player.mediaItemCount > 0) {
+                player.prepare(); player.playWhenReady = true
+            }
         }
         owner.lifecycle.addObserver(obs)
         onDispose { owner.lifecycle.removeObserver(obs); player.release() }
@@ -94,21 +149,14 @@ fun CameraPlayer(url: String, modifier: Modifier = Modifier, fill: Boolean = fal
                     useController = false
                     isFocusable = false
                     setKeepContentOnPlayerReset(true)
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                 }
             },
-            update = {
-                it.player = player
-                it.resizeMode = if (fill) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
-            }
+            update = { it.player = player }
         )
-        val msg = when {
-            error -> "Bağlanamadı, tekrar deneniyor…"
-            loading -> "Bağlanıyor…"
-            else -> null
-        }
-        if (msg != null) {
+        status?.let {
             Text(
-                msg, color = Color.White,
+                it, color = Color.White,
                 modifier = Modifier.align(Alignment.Center).background(Color(0x99000000)).padding(horizontal = 10.dp, vertical = 4.dp)
             )
         }
